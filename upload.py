@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Compress one or more images to EXIF-stripped WebP and place them into blog-media.
+"""Compress an image into:
+  1) 1600px EXIF-stripped WebP in blog-media/<subdir>/<slug>.webp (pushed to GitHub)
+  2) 480px (~20 KB) same-origin WebP thumbnail in ../Blog/source/<subdir>/thumbs/<slug>.webp
 
 Usage:
-  python3 upload.py <subdir: footprints|photos> <output-slug> <input-image> [caption]
+  python3 upload.py <footprints|photos> <slug> <input_image> [caption]
 Example:
   python3 upload.py footprints chengdu-01 ~/Downloads/IMG_001.jpg "春熙路傍晚"
 """
@@ -11,6 +13,18 @@ import os
 import subprocess
 import sys
 from PIL import Image, ImageOps
+
+
+def save_resized_webp(im, dst_path, max_side, quality):
+    lanczos = getattr(Image, "Resampling", Image).LANCZOS
+    w, h = im.size
+    out = im
+    if max(w, h) > max_side:
+        scale = max_side / float(max(w, h))
+        out = im.resize((round(w * scale), round(h * scale)), lanczos)
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    out.save(dst_path, "WEBP", quality=quality, method=6)
+    return out.size, os.path.getsize(dst_path) / 1024.0
 
 
 def main():
@@ -24,22 +38,20 @@ def main():
     caption = sys.argv[4] if len(sys.argv) > 4 else ""
 
     repo_root = os.path.dirname(os.path.abspath(__file__))
-    out_dir = os.path.join(repo_root, subdir)
-    os.makedirs(out_dir, exist_ok=True)
     dst_rel = f"{subdir}/{slug}.webp"
-    dst_path = os.path.join(repo_root, dst_rel)
+    dst_full = os.path.join(repo_root, dst_rel)
 
-    lanczos = getattr(Image, "Resampling", Image).LANCZOS
     im = Image.open(src_path)
     im = ImageOps.exif_transpose(im).convert("RGB")
-    max_side = 1600
-    w, h = im.size
-    if max(w, h) > max_side:
-        scale = max_side / float(max(w, h))
-        im = im.resize((round(w * scale), round(h * scale)), lanczos)
-    im.save(dst_path, "WEBP", quality=82, method=6)
-    kb = os.path.getsize(dst_path) / 1024.0
-    print(f"Saved {dst_rel} ({im.size[0]}x{im.size[1]}, {kb:.1f} KB, EXIF stripped)")
+
+    full_size, full_kb = save_resized_webp(im, dst_full, max_side=1600, quality=82)
+    print(f"Full  -> {dst_rel} ({full_size[0]}x{full_size[1]}, {full_kb:.1f} KB, EXIF stripped)")
+
+    # Also generate lightweight ~20 KB same-origin thumbnail in sibling Blog repo if present
+    blog_thumb = os.path.abspath(os.path.join(repo_root, "..", "Blog", "source", subdir, "thumbs", f"{slug}.webp"))
+    if os.path.isdir(os.path.abspath(os.path.join(repo_root, "..", "Blog", "source"))):
+        t_size, t_kb = save_resized_webp(im, blog_thumb, max_side=480, quality=76)
+        print(f"Thumb -> {blog_thumb} ({t_size[0]}x{t_size[1]}, {t_kb:.1f} KB)")
 
     subprocess.run(["git", "-C", repo_root, "add", dst_rel], check=True)
     subprocess.run(["git", "-C", repo_root, "commit", "-m", f"Add {dst_rel}"], check=True)
